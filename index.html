@@ -1,0 +1,118 @@
+<!doctype html><html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gábika domů · Byt 01</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f3f1eb;color:#213e3c;font:14px system-ui}header,footer,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 3%}header{background:#fff}strong{font-size:21px;margin-right:auto}button,select,input{font:inherit;border:1px solid #ccd4ce;background:white;color:inherit;padding:9px;border-radius:8px;cursor:pointer}button.on{color:white;background:#20594e}canvas{display:block;width:100%;height:65vh;touch-action:none;cursor:grab}footer{background:white}small{display:block;padding:6px 3%;line-height:1.55}input{width:72px}#msg{margin-right:auto}details{padding:10px 3%}summary{cursor:pointer;font-weight:bold}</style>
+<header><strong>Gábika domů <sup>02</sup></strong><button id="empty">Prázdný byt</button><button id="today">Dnes</button><button id="mine">Můj návrh</button></header>
+<nav><button id="iso">3D</button><button id="plan">Půdorys</button><button id="cut">Nízké stěny</button><button id="minus">−</button><button id="plus">+</button><button id="reset">Celý byt</button><span id="hint"></span></nav>
+<nav style="background:#fff;border-top:1px solid #eee"><b>Povrchy</b><select id="room" aria-label="Místnost"></select><label> Stěny <input type="color" id="paint"></label><label> Podlaha <input type="color" id="tint"></label><select id="material" aria-label="Materiál podlahy"><option>Plovoucí</option><option>Dlažba</option><option>Jednolitá</option></select><button id="bleach">Bílé stěny všude</button><button id="allWhite">Vše bílé</button><button id="restore">Původní povrchy</button></nav>
+<style>input[type=color]{vertical-align:middle;width:45px;padding:2px;height:34px}nav{padding-block:6px}canvas{height:61vh}</style>
+<small>Barvy platí pro všechny pohledy. Kuchyňská dlažba pokrývá pracovní část u linky. Její hranice i odstíny jsou odhadnuté z fotek.</small>
+<canvas id="cv"></canvas>
+<footer><span id="msg"></span><select id="kind"><option>Postel</option><option>Skříň</option><option>Stůl</option><option>Sedačka</option><option>Postýlka</option><option>Regál</option></select><button id="add">+ Přidat</button><button id="rot">Otočit 90°</button><button id="del">Odebrat</button><button id="undo">Zpět</button></footer>
+<nav id="sizes">Rozměry v cm <label>Šířka <input id="ww" type="number"></label><label>Hloubka <input id="dd" type="number"></label><label>Výška <input id="hh" type="number"></label><button id="apply">Upravit</button></nav>
+<nav><button id="copy">Návrh z dnešního stavu</button><button id="clearAll">Návrh od nuly</button><button id="save">Uložit Můj návrh</button><button id="read">Načíst návrh</button><input id="file" type="file" hidden accept=".json"><button id="pic">Obrázek PNG</button></nav>
+<details><summary>Rozměry a odhady</summary><p>Vše v cm. Strop 245, okna od 94 do 244, průhled 110 × 100 od 120, dveře a volné průchody vysoké 197 (předpoklad). Vnitřní stěny 10 a 20, obvodový plášť modelově 20. Žlutě jsou šachty, modře okna. Nízké stěny jsou řez pro přehlednost. Dveřní křídla jsou vynechána.</p>
+<p>Vnitřní délku 1195 odhaduji jako 540 + 10 + 275 + 10 + 360. Nezaměřené jsou zejména hala, poloha dveří, šířka šatny, přesná poloha příček a šachet. U ložnice vychází na straně průchodu 75 + 80 + 116 = 271. Nábytek je přibližný podle fotografií. Koupelna a WC bez vybavení. Bez kontroly kolizí a nosnosti. Před nákupem přeměřit na místě.</p><p>Úpravou v režimu Dnes nebo Prázdný byt založíš nový vlastní návrh. Předchozí vrátíš tlačítkem Zpět. Ulož si ho jako JSON před zavřením stránky. V půdorysu táhni vybavení, prázdnou plochou posuneš pohled.</p></details>
+<script>
+const $=id=>document.getElementById(id),cv=$('cv'),ctx=cv.getContext('2d'),clone=structuredClone;
+let mode=1,topView=false,low=true,az=-.38,el=.98,zoom=1,dx=0,dy=0,sel=-1,historyList=[],walls=[],items=[],list,scale,ox,oy,W,H,Z,P,I,ca,sa,ce,se,hit;
+const wall=0xe6e1d7,wood=0xc99769,white=0xfaf8ef,dark=0x354748,glass=0x94c9d6;
+function box(x,y,z,w,d,h,c){if(w>0&&d>0&&h>0)list.push([x,y,z,w,d,h,c])}
+const names=['Obývák','Kuchyň','Ložnice','Hala a chodba','Koupelna','WC','Zlatý pokoj','Červený pokoj','Šatna','Balkon'];
+const original=[0xf6f3eb,0xf6f3eb,0x79394e,0xb5b3ad,0xffffff,0xffffff,0xc5973f,0x9b3736,0xf7f6f2,0xdfded7].map((c,i)=>[c,[3,1].includes(i)?0xe0b28c:[4,5].includes(i)?0xffffff:i===9?0xa8afa9:0x684a39,[1,3,4,5,9].includes(i)?1:0]);
+let finishes=clone(original),back=null;
+$('room').innerHTML=names.map((n,i)=>'<option value="'+i+'">'+n+'</option>').join('');
+function sync(){let [a,b,m]=finishes[+$('room').value||0];$('paint').value='#'+a.toString(16).padStart(6,'0');$('tint').value='#'+b.toString(16).padStart(6,'0');$('material').selectedIndex=m}
+function update(fn){historyList.push({colors:clone(finishes),back:clone(back)});fn();sync();draw()}
+$('room').onchange=sync;
+for(let [i,k] of ['paint','tint','material'].entries())$(k).onchange=()=>update(()=>{back=null;finishes[+$('room').value][i]=i===2?$(k).selectedIndex:parseInt($(k).value.slice(1),16)});
+for(let k of ['bleach','allWhite'])$(k).onclick=()=>update(()=>{if(back&&back.key===k){finishes=back.data;back=null}else{back={key:k,data:back?back.data:clone(finishes)};finishes=back.data.map(a=>[0xffffff,k==='allWhite'?0xffffff:a[1],a[2]])}});
+$('restore').onclick=()=>update(()=>{back=null;finishes=clone(original)});sync();
+function zone(x,y){if(x<0||x>858||y>1195||(y>835&&x>709)||(y>640&&x>766))return 10;if(y<0)return 9;if(y>=830)return x<332?6:x<582?7:8;if(y>=545)return x<189?4:3;if(x>=577)return y<475?2:3;if(y>=453&&x<283)return 5;return x<188&&y>195?1:0}
+function shade(c,f){return [16,8,0].reduce((r,s)=>r|(Math.min(255,Math.round(((c>>s)&255)*f))<<s),0)}
+function build(){
+walls=[];list=walls;
+box(-20,-20,-12,898,670,12,0xe3d8c6);box(-20,650,-12,806,185,12,0xe3d8c6);box(-20,835,-12,749,380,12,0xe3d8c6);
+function floor(x,y,w,d,i){
+let [,c,m]=finishes[i];box(x,y,-3,w,d,3.8,shade(c,m===1?.79:.69));if(m===2){box(x,y,.8,w,d,.2,c);return}
+let step=m?34:16,len=m?34:103;
+for(let X=Math.floor(x/step)*step;X<x+w;X+=step)
+for(let Y=Math.floor(y/len)*len-(m?0:((X/step)%3)*32);Y<y+d;Y+=len){
+let l=Math.max(x,X),t=Math.max(y,Y),gap=m?.95:.5;
+box(l,t,.8,Math.min(x+w,X+step-gap)-l,Math.min(y+d,Y+len-gap)-t,.2,shade(c,1+(m?.018:.09)*Math.sin(X*56+Y*17)))}} 
+floor(0,-120,567,100,9);floor(0,0,567,215,0);floor(0,215,188,233,1);floor(188,215,379,233,0);floor(288,448,279,92,0);floor(587,0,271,470,2);
+floor(0,458,278,82,5);floor(0,550,184,275,4);floor(194,540,572,285,3);floor(587,470,271,70,3);floor(766,540,92,90,3);
+floor(0,835,327,360,6);floor(337,835,235,360,7);floor(592,835,117,360,8);
+let cap=topView?12:low?62:245;
+function line(v,x,y,len,t,holes=[],c=wall){
+function seg(a,b,z,h,col=c){if(b<=a)return;for(let q of (v?[0,195,453,475,545,830]:[188,189,283,332,577,582])){let n=q-(v?y:x);if(n>a&&n<b){seg(a,n,z,h,col);seg(n,b,z,h,col);return}}box(x+(v?0:a),y+(v?a:0),z,v?t:b-a,v?b-a:t,Math.min(h,cap-z),col)}
+let p=0;for(let [a,w,k] of holes){seg(p,a,0,245);p=a+w;let b=k==1?94:k==2?120:0,u=k==1?244:k==2?220:197;
+if(b)seg(a,p,0,b,c);if(k==1||k==3)seg(a,p,low||topView?0:b,u-b,glass);
+if(k==2&&(low||topView))seg(a,p,cap-1,1,0x358579);
+seg(a,p,u,245-u)}seg(p,len,0,245)}
+let h=(...a)=>line(false,...a),v=(...a)=>line(true,...a);
+h(-20,-20,898,20,[[60,140,1],[300,170,1],[510,80,3],[647,193,1]]);
+v(-20,0,1215,20);v(858,0,650,20);v(567,0,560,20);
+h(587,470,271,10,[[75,80]]);h(0,540,567,10,[[195,75],[300,80]]);
+h(0,448,288,10);v(278,458,82,10);v(184,550,275,10,[[75,75]]);
+h(129,251,64,10);v(183,261,170,10,[[5,110,2]]);
+h(326,630,440,10);v(326,640,61,10);v(507,640,61,20);
+v(766,640,205,20,[[57,85]]);h(709,825,57,20);
+h(0,825,709,10,[[202,80],[361,80],[637,60]]);
+v(327,835,360,10);v(572,835,360,20);v(709,835,380,20);
+h(0,1195,709,20,[[42,205,1],[365,174,1],[629,62,1]]);
+for(let a of [[0,458,80,214],[758,579,100,51],[533,640,30,30]])box(a[0],a[1],0,a[2],a[3],cap,0xd4a34e);
+box(0,-120,0,567,6,Math.min(105,cap),dark);
+
+}
+let base=[
+['Kuchyň',0,386,183,62,90],['Linka',0,207,60,179,90],['Lednice',0,140,65,66,195],['Sedačka',197,243,99,201,88],['Stolek',326,284,72,110,44],['TV',524,215,43,209,59],['KALLAX',392,496,147,39,77],['Křeslo',277,82,82,88,83],['Květina',409,42,45,45,115],
+['Postel',598,35,200,163,57],['Skříň',798,225,60,201,215],['Komoda',587,244,42,126,80],
+['Stůl',10,1098,196,82,76],['Monitor',52,1157,92,12,46],['Židle',75,1020,63,64,92],['Regál',0,858,40,148,147],['Skříň',512,930,60,142,205],['Regál',592,856,40,320,210,1]];
+let custom=clone(base);
+function furnish(a,i){let [n,x,y,w,d,h,r=0]=a;
+function b(u,v,z,l,t,k,c){for(let j=0;j<r;j++) [u,v,l,t]=[1-v-t,u,t,l];box(x+u*w,y+v*d,z*h,l*w,t*d,k*h,c)}
+if(i===sel)box(x-4,y-4,2,w+8,d+8,2,0x18ad91);
+if(n.startsWith('Post')){b(0,0,0,1,1,.48,wood);b(.02,.02,.48,.96,.96,.36,white);b(.27,.03,.84,.71,.94,.13,0xb5c4bd);for(let t of [.09,.55])b(.05,t,.84,.19,.36,.15,white)}
+else if(['Sedačka','Křeslo','Židle'].includes(n)){let c=0x897871;b(0,0,0,1,1,.52,c);b(0,0,.52,.21,1,.48,c);for(let t of [0,.9])b(.2,t,.52,.8,.1,.26,c);for(let t of [.11,.5])b(.22,t,.52,.76,.38,.09,0xb4a297)}
+else if(n=='Stůl'||n=='Stolek'){for(let t of [.04,.88])for(let u of [.04,.88])b(t,u,0,.07,.07,.91,dark);b(0,0,.91,1,1,.09,wood)}
+else if(n=='Květina'){b(.17,.17,0,.66,.66,.38,white);b(.12,.12,.38,.76,.76,.45,0x527558);b(.3,.3,.83,.4,.4,.17,0x729669)}
+else if(n=='Monitor')box(x,y,76,w,d,h,dark)
+else{b(0,0,0,1,1,.95,n=='Skříň'?0xd6c6af:white);b(0,0,.95,1,1,.05,n=='Kuchyň'||n=='Linka'?wood:white);if(n=='TV')b(.44,.12,1,.15,.76,1.55,0x243133);
+if(n=='Regál'||n=='KALLAX')for(let j=0;j<4;j++)for(let k=0;k<2;k++)b(j*.25+.02,-.01,k*.46+.06,.21,.03,.39,0x758281)}
+}
+function project(x,y,z){x-=429;y-=545;let f=x*sa+y*ca;return [ox+scale*(x*ca-y*sa),oy+scale*(f*se-z*ce),f*ce+z*se]}
+function tri(a,b,c,col,id){
+let l=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0]))),r=Math.min(W-1,Math.ceil(Math.max(a[0],b[0],c[0]))),t=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1]))),bot=Math.min(H-1,Math.ceil(Math.max(a[1],b[1],c[1])));
+let u=b[0]-a[0],v=b[1]-a[1],m=c[0]-a[0],n=c[1]-a[1],det=u*n-v*m;if(Math.abs(det)<.001)return;
+for(let y=t;y<=bot;y++)for(let x=l;x<=r;x++){let q=((x-a[0])*n-(y-a[1])*m)/det,s=((y-a[1])*u-(x-a[0])*v)/det;if(q<-.00001||s<-.00001||q+s>1.00001)continue;let z=a[2]+q*(b[2]-a[2])+s*(c[2]-a[2]),p=y*W+x;if(z>=Z[p]-.0001){P[p]=col;Z[p]=z;hit[p]=id}}}
+function drawBox([x,y,z,w,d,h,c],id){
+let pts=Array.from({length:8},(_,j)=>project(x+(j&1?w:0),y+(j&2?d:0),z+(j&4?h:0)));
+function face(a,b,e,f,k){let col=0xff000000|((c>>16)*k|0)|(((c>>8&255)*k|0)<<8)|(((c&255)*k|0)<<16);tri(pts[a],pts[b],pts[e],col,id);tri(pts[b],pts[e],pts[f],col,id)}
+let i=sa>0?1:0,j=ca>0?2:0,painted=id<0&&c===wall;if(painted)c=finishes[zone(x+(i?w+1:-1),y+d/2)]?.[0]??wall;face(i,i+2,i+4,i+6,.79);if(painted)c=finishes[zone(x+w/2,y+(j?d+1:-1))]?.[0]??wall;face(j,j+1,j+4,j+5,.91);if(painted)c=wall;face(4,5,6,7,topView&&id<0&&h===12&&c===wall?.37:1)}
+function draw(){
+let ratio=Math.min(2,devicePixelRatio);W=cv.width=Math.round(cv.clientWidth*ratio);H=cv.height=Math.round(cv.clientHeight*ratio);I=ctx.createImageData(W,H);P=new Uint32Array(I.data.buffer);P.fill(0xffebf1f3);Z=new Float32Array(W*H).fill(-1e5);hit=new Int16Array(W*H).fill(-1);
+ca=Math.cos(az);sa=Math.sin(az);ce=Math.cos(el);se=Math.sin(el);scale=zoom*.93*Math.min(W/(900*Math.abs(ca)+1335*Math.abs(sa)),H/((900*Math.abs(sa)+1335*Math.abs(ca))*se+245*ce));ox=W/2+dx;oy=H/2+dy+scale*ce*100;
+$('bleach').textContent=back?.key==='bleach'?'Vrátit barvy stěn':'Bílé stěny všude';$('allWhite').textContent=back?.key==='allWhite'?'Vrátit barvy':'Vše bílé';build();walls.forEach(a=>drawBox(a,-1));items=[[],base,custom][mode];items.forEach((a,i)=>{list=[];furnish(a,i);list.forEach(b=>drawBox(b,i))});ctx.putImageData(I,0,0);
+if(topView){ctx.font='600 '+Math.max(11*ratio,Math.min(18*ratio,scale*22))+'px system-ui';ctx.textAlign='center';for(let [n,x,y] of [['Balkon',280,-55],['Kuchyň',100,320],['Obývák',370,210],['Ložnice',715,313],['WC',160,500],['Koupelna',90,742],['Hala',331,760],['Zlatý pokoj',167,951],['Červený pokoj',451,1010],['Šatna',646,1010]]){let [u,v]=project(x,y,0);ctx.fillStyle='#fffc';let w=ctx.measureText(n).width;ctx.fillRect(u-w/2-5,v-13*ratio,w+10,18*ratio);ctx.fillStyle='#25463f';ctx.fillText(n,u,v)}}
+;['empty','today','mine'].forEach((a,i)=>$(a).className=i===mode?'on':'');$('plan').className=topView?'on':'';$('iso').className=topView?'':'on';$('cut').textContent=low?'Zvýšit stěny':'Snížit stěny';$('cut').disabled=topView;$('hint').textContent=topView?'Táhni nábytek nebo plochu':'Tahem otáčej · kolečkem přibližuj · Shift + tah posouvá';
+let a=items[sel];$('msg').textContent=a?a[0]+' · '+a.slice(3,6).join(' × ')+' cm':mode===0?'Bez zařízení':mode===1?'Zařízení podle fotografií · odhad':'Vlastní návrh';$('sizes').style.display=a?'flex':'none';if(a)['ww','dd','hh'].forEach((k,i)=>$(k).value=a[i+3]);$('rot').disabled=$('del').disabled=!a;$('undo').disabled=!historyList.length}
+function view(t){topView=t;az=t?0:-.38;el=t?Math.PI/2:.98;dx=dy=0;zoom=1;draw()}
+function edit(){historyList.push(clone(custom));if(historyList.length>60)historyList.shift();if(mode===1)custom=clone(base);if(mode===0)custom=[];mode=2}
+function change(m){mode=m;sel=-1;draw()}
+let drag;
+cv.onpointerdown=e=>{let k=W/cv.clientWidth,x=e.offsetX*k,y=e.offsetY*k;sel=hit[Math.floor(y)*W+Math.floor(x)]??-1;drag={x,y,move:false,pan:e.shiftKey||e.button===2};cv.setPointerCapture(e.pointerId);draw()};
+cv.onpointermove=e=>{if(!drag)return;let k=W/cv.clientWidth,x=e.offsetX*k,y=e.offsetY*k,u=x-drag.x,v=y-drag.y;if(!drag.move&&Math.abs(u)+Math.abs(v)<4)return;
+if(topView&&sel>=0&&!drag.pan){if(!drag.move)edit();custom[sel][1]+=u/scale;custom[sel][2]+=v/scale}
+else if(topView||drag.pan){dx+=u;dy+=v}else{az+=u/k*.009;el=Math.max(.22,Math.min(1.56,el+v/k*.007))}Object.assign(drag,{x,y,move:true});draw()};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;cv.oncontextmenu=e=>e.preventDefault();
+function mag(f){zoom=Math.max(.45,Math.min(7,zoom*f));draw()}
+cv.onwheel=e=>{e.preventDefault();mag(e.deltaY>0?.89:1.12)};
+function download(url,name){let a=document.createElement('a');a.href=url;a.download=name;a.click()}
+let actions={empty:()=>change(0),today:()=>change(1),mine:()=>change(2),iso:()=>view(false),plan:()=>view(true),reset:()=>view(topView),cut:()=>{low=!low;draw()},plus:()=>mag(1.25),minus:()=>mag(.8),
+add:()=>{edit();let k=$('kind');custom.push([k.value,230,680,...[[200,160,55],[120,60,210],[120,65,75],[200,90,85],[120,60,90],[80,40,150]][k.selectedIndex]]);sel=custom.length-1;view(true)},
+rot:()=>{edit();let a=custom[sel];[a[3],a[4]]=[a[4],a[3]];a[6]=((a[6]||0)+1)%4;draw()},del:()=>{edit();custom.splice(sel,1);change(2)},apply:()=>{let d=['ww','dd','hh'].map(k=>+$ (k).value);if(d.every(n=>n>0&&n<=900)){edit();custom[sel].splice(3,3,...d);draw()}},undo:()=>{let a=historyList.pop();if(a.colors){finishes=a.colors;back=a.back;sync();draw()}else{custom=a;change(2)}},copy:()=>{edit();custom=clone(base);change(2)},clearAll:()=>{edit();custom=[];change(2)},save:()=>download(URL.createObjectURL(new Blob([JSON.stringify({custom,finishes})])),'Muj_byt.json'),read:()=>$('file').click(),pic:()=>download(cv.toDataURL(),'Byt.png')};
+for(let k in actions)$(k).onclick=actions[k];
+$('file').onchange=async e=>{try{let a=JSON.parse(await e.target.files[0].text());let f=a.finishes;if(f){if(!Array.isArray(f)||f.length!==10||!f.every(r=>Array.isArray(r)&&r.length===3&&r.every(Number.isInteger)&&[0,1,2].includes(r[2])))throw Error();a=a.custom}if(!Array.isArray(a)||a.length>500||!a.every(t=>Array.isArray(t)&&typeof t[0]=='string'&&[6,7].includes(t.length)&&t.slice(1).every(Number.isFinite)&&(!t[6]||t[6]<=3)))throw Error();edit();custom=a;finishes=f||clone(original);back=null;sync();change(2)}catch{alert('Neplatný návrh')}e.target.value=''};window.onresize=draw;draw()
+</script></html>
+
+
+
